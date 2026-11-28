@@ -5,8 +5,10 @@
 [![make.fun reward](https://make.fun/badge/news-image-20261127/Vins1206/news-image-20261127/reward.svg)](https://make.fun/bounty/news-image-20261127?utm_source=github&utm_medium=readme&utm_campaign=news-image-20261127)
 
 One image summing up world news for **Friday 27 November 2026**: a
-poster — "THE WORLD TODAY" — led by one big night scene of the day's
-lead story, with six stories from the day in large type throughout.
+poster — "THE WORLD TODAY" — led by one big shaded night scene of the
+day's lead story (drones over Kuwait, the Kuwait Towers on the skyline,
+a blast with its smoke plume), with six stories from the day in large
+type throughout and illustrated scene bands for Gaza and the US storm.
 
 - **Lead:** drone strike in Kuwait kills two Italian technicians; Iran denies any role.
 - **Gaza:** 10 killed as Hamas weighs its response.
