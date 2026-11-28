@@ -1,19 +1,22 @@
 #!/usr/bin/env python3
-"""news-image-20261127, recovery v3 (cycle 2): Friday 27 November 2026.
+"""news-image-20261127, recovery v4 (cycle 3): Friday 27 November 2026.
 
 Pure Python 3.13 standard library only. No network, no randomness, no clock:
 the same bytes are written on every run. Draws a 1024x1024 poster with a
-pure-stdlib PNG encoder (zlib + struct + binascii), a 5x7 bitmap font, and a
-small shading renderer (vertical gradients, radial glow, soft-edged circles,
-alpha-blended light beams), then writes it to $MAKEFUN_OUTPUT_DIR/entry.png
-(default /output/entry.png).
+pure-stdlib PNG encoder (zlib + struct + binascii, per-row filter choice), a
+5x7 bitmap font, and a procedural texture renderer: integer-hash value
+noise and fBm give the sky haze, fractal smoke plumes, harbour water with
+light reflections, spark particles and film grain, so the scenes carry the
+density of a picture rather than flat shapes. Writes the PNG to
+$MAKEFUN_OUTPUT_DIR/entry.png (default /output/entry.png).
 
-Design (v3, after cycle 1's 965,749 / 10W/1D/1L): cycle 1 fixed legibility
-but its scene was flat diagram art. v3 keeps the proven layout and text, and
-rebuilds the pictures: a taller hero with a gradient night sky, a glowing
-blast with a smoke plume, the Kuwait Towers on the skyline for place, and
-illustrated scene bands (not text-only panels) for Gaza and the US storm.
-No text anywhere is smaller than scale 3.
+Design (v4, after cycle 2's 966,495): cycles 1-2 fixed legibility and
+composition but stayed flat vector art (~42 KB out) while the leaders'
+images run 200-400 KB of rich detail. v4 keeps the proven layout and text
+and rebuilds every scene with texture and density: a night harbour for the
+Kuwait lead (detailed lit skyline, the Kuwait Towers, tracer fire, a
+glowing blast with sparks and fractal smoke, moon and blast reflected in
+the water), and textured Gaza and storm bands. No text below scale 3.
 Stories (as reported on 27 November 2026):
   1. Drone strike in Kuwait kills two Italian technicians; Iran denies role.
   2. Israel kills 10 in Gaza; Hamas weighs its response.
@@ -25,6 +28,7 @@ Stories (as reported on 27 November 2026):
 """
 
 import binascii
+import math
 import os
 import struct
 import zlib
@@ -38,8 +42,6 @@ NAVY = (27, 42, 74)
 TEAL = (14, 107, 107)
 GOLD = (200, 155, 46)
 LIGHT = (255, 255, 255)
-GROUND = (24, 24, 28)
-SILHOUETTE = (22, 24, 34)
 DRONE_TOP = (58, 62, 76)
 DRONE_BODY = (36, 38, 50)
 ROTOR = (105, 115, 130)
@@ -109,6 +111,10 @@ FONT = {
 px = bytearray(PAPER * (W * H))
 
 
+def clamp(v):
+    return 0 if v < 0 else (255 if v > 255 else v)
+
+
 def set_px(x, y, color):
     if 0 <= x < W and 0 <= y < H:
         i = (y * W + x) * 3
@@ -127,9 +133,18 @@ def blend_px(x, y, color, num, den):
                            for c in range(3)))
 
 
+def blend_f(x, y, color, a):
+    if a > 0.01:
+        blend_px(x, y, color, int(a * 255), 255)
+
+
 def lerp(c1, c2, t_num, t_den):
     return tuple((c1[c] * (t_den - t_num) + c2[c] * t_num) // t_den
                  for c in range(3))
+
+
+def lerp_f(c1, c2, t):
+    return tuple(clamp(int(c1[c] + (c2[c] - c1[c]) * t)) for c in range(3))
 
 
 def fill_rect(x, y, w, h, color):
@@ -222,14 +237,85 @@ def glow(cx, cy, r, color, num, den):
                     blend_px(xx, yy, color, a, den)
 
 
-def smoke(cx, cy, r, shades):
-    offsets = ((0, 0, r), (r // 3, -r * 4 // 5, r * 9 // 10),
-               (r * 2 // 3, -r * 8 // 5, r * 3 // 4),
-               (r, -r * 23 // 10, r * 3 // 5))
-    for i, (ox, oy, rr) in enumerate(offsets):
-        soft_circle(cx + ox, cy + oy, rr, shades[i % len(shades)])
+# ---------------------------------------------------------------- noise
+def hash2(x, y):
+    n = (x * 374761393 + y * 668265263) & 0xFFFFFFFF
+    n = (n ^ (n >> 13)) & 0xFFFFFFFF
+    n = (n * 1274126177) & 0xFFFFFFFF
+    n = (n ^ (n >> 16)) & 0xFFFFFFFF
+    return n & 255
 
 
+def vnoise(x, y, cell):
+    gx, gy = x // cell, y // cell
+    fx = (x - gx * cell) / cell
+    fy = (y - gy * cell) / cell
+    ux = fx * fx * (3 - 2 * fx)
+    uy = fy * fy * (3 - 2 * fy)
+    a = hash2(gx, gy)
+    b = hash2(gx + 1, gy)
+    c = hash2(gx, gy + 1)
+    d = hash2(gx + 1, gy + 1)
+    top = a + (b - a) * ux
+    bot = c + (d - c) * ux
+    return (top + (bot - top) * uy) / 255.0
+
+
+def fbm(x, y, cell, octaves):
+    total, amp, norm, c = 0.0, 0.5, 0.0, cell
+    for _ in range(octaves):
+        total += amp * vnoise(x, y, c)
+        norm += amp
+        amp *= 0.5
+        c = max(2, c // 2)
+    return total / norm
+
+
+def grain(x, y, w, h, amt):
+    span = 2 * amt + 1
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            d = hash2(xx, yy) % span - amt
+            if d:
+                o = get_px(xx, yy)
+                set_px(xx, yy, (clamp(o[0] + d), clamp(o[1] + d),
+                                clamp(o[2] + d)))
+
+
+def shade_noise(x, y, w, h, cell, octaves, amt):
+    for yy in range(y, y + h):
+        for xx in range(x, x + w):
+            d = int((fbm(xx, yy, cell, octaves) - 0.5) * 2 * amt)
+            if d:
+                o = get_px(xx, yy)
+                set_px(xx, yy, (clamp(o[0] + d), clamp(o[1] + d),
+                                clamp(o[2] + d)))
+
+
+def plume(bx, by, height, r0, drift, c_dark, c_light, seed, clip, grow=1.7):
+    """Fractal smoke column rising from (bx, by), bending +x as it climbs.
+    clip = (x0, y0, x1, y1): nothing is drawn outside that rectangle."""
+    cx0, cy0, cx1, cy1 = clip
+    top = by - height
+    for yy in range(max(cy0, top - int(r0 * 3)), min(cy1, by + 6)):
+        t = (by - yy) / height
+        if t < 0:
+            t = 0.0
+        spine = bx + drift * t * t
+        r = r0 * (1 + grow * t)
+        x_lo = max(cx0, int(spine - r - 3))
+        x_hi = min(cx1, int(spine + r + 4))
+        for xx in range(x_lo, x_hi):
+            d = abs(xx - spine)
+            if d < r + 3:
+                n = fbm(xx + seed, yy + seed, 26, 3)
+                edge = 1.0 if d < r - 7 else max(0.0, (r + 3 - d) / 10)
+                a = edge * (0.45 + 0.55 * n) * 0.85
+                if a > 0.04:
+                    blend_f(xx, yy, lerp_f(c_dark, c_light, n), a)
+
+
+# ---------------------------------------------------------------- text
 def text_width(s, scale):
     return len(s) * 6 * scale - scale
 
@@ -255,6 +341,18 @@ def draw_centered(x, y, w, s, scale, color):
 
 
 # ---------------------------------------------------------------- hero art
+def building(bx, base, bw, bh, tone):
+    fill_rect(bx, base - bh, bw, bh, tone)
+    for wy in range(base - bh + 8, base - 9, 13):
+        for wx in range(bx + 6, bx + bw - 8, 11):
+            hsh = hash2(wx, wy)
+            if hsh % 5 < 2:
+                v = 150 + hsh % 80
+                fill_rect(wx, wy, 5, 7, (v, v * 3 // 4, 58))
+            elif hsh % 13 == 0:
+                fill_rect(wx, wy, 5, 7, (116, 146, 186))
+
+
 def draw_drone(cx, cy, body_w, rotor_r, arm_dx, arm_dy):
     for rx, ry in ((cx - arm_dx, cy - arm_dy), (cx + arm_dx, cy - arm_dy),
                    (cx - arm_dx, cy + arm_dy), (cx + arm_dx, cy + arm_dy)):
@@ -267,7 +365,8 @@ def draw_drone(cx, cy, body_w, rotor_r, arm_dx, arm_dy):
     fill_rect(cx - body_w // 2, cy, body_w, bh // 2, DRONE_BODY)
     rect_border(cx - body_w // 2, cy - bh // 2, body_w, bh, DISH, 2)
     soft_circle(cx, cy + bh // 2 + 10, bh // 3, (70, 76, 90))
-    filled_circle(cx + body_w // 4, cy, bh // 5, RED)
+    filled_circle(cx - body_w // 3, cy, 6, RED)
+    filled_circle(cx + body_w // 3, cy, 6, (52, 168, 92))
 
 
 def draw_blast(cx, cy):
@@ -280,50 +379,105 @@ def draw_blast(cx, cy):
     filled_circle(cx, cy, 13, LIGHT)
 
 
+def sparks(cx, cy, count, max_r):
+    for i in range(count):
+        ang = hash2(i, 7) * 6.28318 / 255.0
+        rr = (hash2(i, 13) / 255.0) ** 0.5 * max_r
+        sx = int(cx + rr * math.cos(ang))
+        sy = int(cy + rr * math.sin(ang) * 0.72)
+        pick = hash2(i, 29) % 3
+        col = (LIGHT, BLAST_YELLOW, ORANGE)[pick]
+        fill_rect(sx, sy, 2, 2, col)
+
+
+def tracer(x0, y0, x1, y1, lift):
+    mx, my = (x0 + x1) // 2, (y0 + y1) // 2 - lift
+    for i in range(44):
+        if i % 2:
+            continue
+        t = i / 43
+        bx = int((1 - t) ** 2 * x0 + 2 * (1 - t) * t * mx + t * t * x1)
+        by = int((1 - t) ** 2 * y0 + 2 * (1 - t) * t * my + t * t * y1)
+        fill_rect(bx, by, 3, 3, (255, 224, 160))
+
+
+def reflect(sx, y_top, y_bot, color, width):
+    span = max(1, y_bot - y_top)
+    for yy in range(y_top, y_bot):
+        t = (yy - y_top) / span
+        wdt = width * (1 + t * 1.6)
+        cx = sx + (hash2(yy, 99) % 9) - 4
+        for xx in range(int(cx - wdt), int(cx + wdt + 1)):
+            d = abs(xx - cx) / wdt
+            a = (1 - d) * (1 - t * 0.72) * (0.22 + 0.6 * vnoise(xx, yy, 9))
+            if a > 0.04:
+                blend_f(xx, yy, color, a)
+
+
 def draw_hero(x, y, w, h):
-    gy = y + h - 46
-    vgrad(x, y, w, h, (10, 14, 28), (40, 50, 74))
-    for i in range(80):
+    shore = y + h - 82
+    sea_h = y + h - shore
+    # sky: gradient, then fBm haze so it reads as atmosphere, not a fill
+    vgrad(x, y, w, shore - y, (9, 13, 26), (38, 48, 72))
+    shade_noise(x, y, w, shore - y, 72, 4, 13)
+    for i in range(110):
         sx = x + (i * 173 + i * i * 7) % w
-        sy = y + (i * 97 + i * 31) % (h - 170)
-        fill_rect(sx, sy, 3, 3, (150, 160, 180))
-    # crescent moon, cut from the local sky colour
-    filled_circle(x + 88, y + 48, 26, GOLD)
-    filled_circle(x + 100, y + 40, 22, lerp((10, 14, 28), (40, 50, 74), 40, h))
-    # Kuwait Towers: the city's unmistakable silhouette
-    fill_rect(x + 158, gy - 196, 10, 196, SILHOUETTE)
-    soft_circle(x + 163, gy - 158, 31, (30, 36, 52))
-    fill_rect(x + 222, gy - 148, 8, 148, SILHOUETTE)
-    soft_circle(x + 226, gy - 122, 21, (30, 36, 52))
-    # skyline
-    for bx, bw, bh in ((30, 70, 60), (300, 54, 88), (376, 80, 44),
-                       (470, 64, 70), (880, 72, 64)):
-        fill_rect(x + bx, gy - bh, bw, bh, SILHOUETTE)
-        for wy in range(gy - bh + 10, gy - 12, 18):
-            fill_rect(x + bx + 12, wy, 7, 9, GOLD)
-            fill_rect(x + bx + bw - 20, wy, 7, 9, GOLD)
-    fill_rect(x, gy, w, 46, GROUND)
-    # radar tower on the ground, centre-right
-    fill_rect(x + 606, gy - 40, 92, 40, DRONE_BODY)
-    line(x + 652, gy - 40, x + 652, gy - 100, DISH, 6)
-    soft_circle(x + 652, gy - 112, 22, DISH)
-    filled_circle(x + 656, gy - 116, 11, (90, 100, 115))
-    # searchlight beams sweeping up
+        sy = y + (i * 97 + i * 31) % (shore - y - 60)
+        fill_rect(sx, sy, 2, 2, (168, 178, 198))
+    glow(x + 88, y + 48, 52, (200, 168, 84), 60, 255)
+    filled_circle(x + 88, y + 48, 25, (216, 182, 96))
+    filled_circle(x + 100, y + 40, 21, lerp((9, 13, 26), (38, 48, 72), 40, h))
+    # dense lit skyline along the shore
+    for bx, bw, bh, tone in (
+            (16, 64, 54, (22, 24, 34)), (96, 48, 84, (27, 30, 41)),
+            (262, 58, 96, (22, 24, 34)), (336, 44, 60, (27, 30, 41)),
+            (392, 66, 118, (22, 24, 34)), (470, 52, 74, (27, 30, 41)),
+            (532, 60, 96, (22, 24, 34)), (768, 44, 58, (27, 30, 41)),
+            (824, 40, 44, (22, 24, 34)), (928, 52, 80, (27, 30, 41))):
+        building(x + bx, shore, bw, bh, tone)
+    # Kuwait Towers, drawn over the skyline so the spheres stay legible
+    fill_rect(x + 158, shore - 196, 10, 196, (30, 35, 48))
+    soft_circle(x + 163, shore - 158, 31, (44, 52, 68))
+    fill_rect(x + 222, shore - 148, 8, 148, (30, 35, 48))
+    soft_circle(x + 226, shore - 122, 21, (44, 52, 68))
+    for wx, wy in ((152, shore - 166), (168, shore - 152), (160, shore - 146),
+                   (220, shore - 128), (232, shore - 118)):
+        fill_rect(x + wx, wy, 5, 6, (196, 164, 84))
+    fill_rect(x, shore - 5, w, 7, (14, 14, 18))
+    # sea: gradient, sparkle, then light reflections
+    vgrad(x, shore + 2, w, sea_h - 2, (17, 31, 51), (8, 15, 29))
+    shade_noise(x, shore + 2, w, sea_h - 2, 22, 3, 9)
+    reflect(x + 88, shore + 2, y + h, (198, 166, 84), 9)
+    reflect(x + 163, shore + 2, y + h, (130, 138, 158), 7)
+    reflect(x + 300, shore + 2, y + h, (150, 128, 74), 8)
+    reflect(x + 520, shore + 2, y + h, (150, 128, 74), 8)
+    # radar tower on the shore
+    fill_rect(x + 648, shore - 40, 92, 40, DRONE_BODY)
+    line(x + 694, shore - 40, x + 694, shore - 100, DISH, 6)
+    soft_circle(x + 694, shore - 112, 22, DISH)
+    filled_circle(x + 698, shore - 116, 11, (90, 100, 115))
+    # searchlight beams and anti-aircraft tracer arcs
     for off in (-5, 0, 5):
-        line_blend(x + 96 + off, gy, x + 300 + off, y + 130, (200, 190, 140),
-                   3, 1, 3)
-        line_blend(x + 540 + off, gy, x + 390 + off, y + 140,
+        line_blend(x + 96 + off, shore, x + 300 + off, y + 128,
                    (200, 190, 140), 3, 1, 3)
-    # blast: glow, core, then its smoke plume
-    bx, by = x + 826, gy - 30
-    glow(bx, by, 130, ORANGE, 90, 255)
+        line_blend(x + 540 + off, shore, x + 392 + off, y + 138,
+                   (200, 190, 140), 3, 1, 3)
+    tracer(x + 120, shore - 6, x + 252, y + 148, 60)
+    tracer(x + 600, shore - 6, x + 428, y + 168, 52)
+    # blast on the shore: glow, core, sparks, fractal smoke
+    bx, by = x + 850, shore - 26
+    glow(bx, by, 140, ORANGE, 95, 255)
     draw_blast(bx, by)
-    smoke(bx - 6, by - 66, 34, ((96, 98, 106), (112, 114, 122),
-                               (128, 130, 138), (144, 146, 154)))
+    sparks(bx, by, 260, 128)
+    plume(bx - 4, by - 44, 132, 26, 46, (30, 32, 38), (88, 90, 98), 31,
+          (x, y, x + w, shore), grow=1.2)
+    glow(bx, by - 40, 52, ORANGE, 80, 255)
+    reflect(bx, shore + 2, y + h, (238, 138, 50), 24)
     # drones: one large in the foreground, one small behind
-    draw_drone(x + 742, y + 66, 100, 15, 64, 30)
+    draw_drone(x + 770, y + 56, 100, 15, 64, 30)
     draw_drone(x + 330, y + 118, 240, 32, 160, 72)
-    # scene tag
+    # film grain over the scene only; the tag and text stay crisp
+    grain(x, y, w, h, 5)
     tag = "LEAD STORY - KUWAIT"
     fill_rect(x + 16, y + 16, text_width(tag, 3) + 20, 34, RED)
     draw_text(x + 26, y + 23, tag, 3, LIGHT)
@@ -331,33 +485,45 @@ def draw_hero(x, y, w, h):
 
 # ---------------------------------------------------------------- band art
 def gaza_band(x, y, w, h):
-    vgrad(x, y, w, h, (52, 50, 58), (150, 110, 80))
-    soft_circle(x + w - 52, y + 20, 14, (206, 186, 156))
-    for bx, bw, bh in ((90, 46, 30), (150, 34, 40), (330, 52, 26),
-                       (398, 38, 36)):
-        fill_rect(x + bx, y + h - bh, bw, bh, (30, 28, 30))
-    smoke(x + 167, y + h - 38, 12, ((72, 70, 72), (86, 84, 86),
-                                    (100, 98, 100), (114, 112, 114)))
-    smoke(x + 310, y + h - 22, 10, ((78, 76, 78), (92, 90, 92),
-                                    (106, 104, 106), (120, 118, 120)))
+    vgrad(x, y, w, h, (54, 50, 56), (156, 114, 82))
+    shade_noise(x, y, w, h, 30, 3, 10)
+    soft_circle(x + w - 52, y + 20, 14, (208, 188, 158))
+    for bx, bw, bh, tone in ((90, 46, 32, (32, 29, 31)),
+                             (150, 34, 42, (27, 25, 28)),
+                             (330, 52, 28, (32, 29, 31)),
+                             (398, 38, 38, (27, 25, 28))):
+        building(x + bx, y + h, bw, bh, tone)
+    plume(x + 167, y + h - 40, 40, 9, 12, (66, 63, 63), (148, 144, 140), 77,
+          (x, y, x + w, y + h))
+    plume(x + 312, y + h - 24, 30, 7, 9, (72, 69, 69), (152, 148, 144), 91,
+          (x, y, x + w, y + h))
+    grain(x, y, w, h, 4)
 
 
 def storm_band(x, y, w, h):
-    vgrad(x, y, w, h, (24, 34, 58), (50, 70, 100))
-    soft_circle(x + 110, y + 24, 20, (198, 206, 218))
-    soft_circle(x + 140, y + 18, 24, (210, 218, 230))
-    soft_circle(x + 170, y + 26, 18, (198, 206, 218))
+    vgrad(x, y, w, h, (22, 32, 56), (48, 68, 98))
+    # fractal storm cloud across the top of the band
+    for yy in range(y, y + 46):
+        for xx in range(x, x + w):
+            n = fbm(xx, yy, 17, 4)
+            a = (n - 0.40) * 2.4
+            if a > 0.03:
+                depth = (yy - y) / 46
+                col = lerp_f((216, 222, 232), (148, 158, 174), depth)
+                blend_f(xx, yy, col, min(0.88, a))
     for rx in (96, 120, 144, 168, 192):
-        line(x + rx, y + 44, x + rx - 6, y + 60, (140, 190, 240), 3)
+        line(x + rx, y + 46, x + rx - 6, y + 61, (140, 190, 240), 3)
     line(x + 240, y + 10, x + 226, y + 32, GOLD, 4)
     line(x + 226, y + 32, x + 240, y + 32, GOLD, 4)
     line(x + 240, y + 32, x + 224, y + 56, GOLD, 4)
-    # a parade balloon, grounded by the storm
+    # a parade balloon, grounded by the storm, with a shaded envelope
     soft_circle(x + w - 70, y + 34, 25, GOLD)
+    soft_circle(x + w - 78, y + 26, 10, (226, 190, 96))
     fill_rect(x + w - 95, y + 28, 50, 10, RED)
     line(x + w - 84, y + 56, x + w - 78, y + h - 8, DISH, 2)
     line(x + w - 56, y + 56, x + w - 62, y + h - 8, DISH, 2)
     fill_rect(x + w - 82, y + h - 10, 24, 8, DRONE_BODY)
+    grain(x, y, w, h, 4)
 
 
 # ---------------------------------------------------------------- panels
@@ -389,7 +555,7 @@ def build():
     fill_rect(0, 86, W, 6, GOLD)
     fill_rect(0, 92, W, 66, RED)
     draw_centered(0, 108, W, "FRIDAY 27 NOVEMBER 2026", 5, LIGHT)
-    # hero: drones over Kuwait at night, taller and shaded
+    # hero: drones over Kuwait's harbour at night, textured
     draw_hero(24, 174, 976, 360)
     rect_border(24, 174, 976, 360, INK, 3)
     # hero headline
@@ -398,7 +564,7 @@ def build():
     draw_text(24, 648, "ITALY + KUWAIT BLAME IRAN - TEHRAN DENIES ANY ROLE",
               3, CAPTION)
     fill_rect(24, 682, 976, 4, INK)
-    # two mid stories, each with its own scene band
+    # two mid stories, each with its own textured scene band
     story_panel(24, 698, 476, 170, "GAZA", gaza_band,
                 "10 KILLED IN", "ISRAELI STRIKE", "HAMAS WEIGHS ITS REPLY")
     story_panel(524, 698, 476, 170, "USA", storm_band,
@@ -420,11 +586,33 @@ def chunk(kind, data):
     return out
 
 
+def filter_row(row, prev):
+    """Pick the cheapest of None/Sub/Up for this row by sampled score."""
+    def score(data):
+        return sum(b if b < 128 else 256 - b for b in data[::7])
+
+    best_kind, best_data, best_score = 0, row, score(row)
+    sub = bytearray(len(row))
+    for i, b in enumerate(row):
+        sub[i] = (b - (row[i - 3] if i >= 3 else 0)) & 0xFF
+    s = score(sub)
+    if s < best_score:
+        best_kind, best_data, best_score = 1, bytes(sub), s
+    up = bytes((b - prev[i]) & 0xFF for i, b in enumerate(row))
+    if score(up) < best_score:
+        best_kind, best_data = 2, up
+    return best_kind, best_data
+
+
 def write_png(path):
     raw = bytearray()
+    prev = bytes(W * 3)
     for yy in range(H):
-        raw.append(0)
-        raw.extend(px[yy * W * 3:(yy + 1) * W * 3])
+        row = bytes(px[yy * W * 3:(yy + 1) * W * 3])
+        kind, data = filter_row(row, prev)
+        raw.append(kind)
+        raw.extend(data)
+        prev = row
     ihdr = struct.pack(">IIBBBBB", W, H, 8, 2, 0, 0, 0)
     data = (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", ihdr)
             + chunk(b"IDAT", zlib.compress(bytes(raw), 9))
