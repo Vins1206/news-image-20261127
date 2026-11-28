@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""news-image-20261127: one image summing up world news for Friday 27 Nov 2026.
+"""news-image-20261127, recovery v2: the day in one picture, Friday 27 Nov 2026.
 
 Pure Python 3.13 standard library only. No network, no randomness, no clock:
-the same bytes are written on every run. Draws a 1024x1024 newspaper front
-page with a pure-stdlib PNG encoder (zlib + struct + binascii) and a 5x7
-bitmap font, then writes it to $MAKEFUN_OUTPUT_DIR/entry.png (default
-/output/entry.png).
+the same bytes are written on every run. Draws a 1024x1024 poster with a
+pure-stdlib PNG encoder (zlib + struct + binascii) and a 5x7 bitmap font,
+then writes it to $MAKEFUN_OUTPUT_DIR/entry.png (default /output/entry.png).
 
+Design (v2, after v1's 9W/1D/2L dev record): one dominant night scene of the
+day's lead story fills the top half, and no text anywhere is smaller than
+scale 3, so the whole image still reads at about 300 pixels across.
 Stories (as reported on 27 November 2026):
   1. Drone strike in Kuwait kills two Italian technicians; Iran denies role.
   2. Israel kills 10 in Gaza; Hamas weighs its response.
-  3. Thanksgiving storm leaves 500,000+ without power; the 100th Macy's
-     parade in New York moves to Saturday, a first.
-  4. World Chess Championship, Game 3: Gukesh and Sindarov draw again.
+  3. Thanksgiving storm leaves 500,000+ homes without power; the 100th
+     Macy's parade in New York moves to Saturday, a first.
+  4. World Chess Championship, Game 3: Gukesh and Sindarov draw.
   5. UK net migration falls to its lowest since 1997 (excl. pandemic).
   6. Diesel tanker capsizes near Ibiza; one crew member killed.
-  7. Gerard Depardieu to stand trial; Black Friday sales begin.
 """
 
 import binascii
@@ -31,11 +32,17 @@ RED = (176, 30, 36)
 NAVY = (27, 42, 74)
 TEAL = (14, 107, 107)
 GOLD = (200, 155, 46)
-GREY = (90, 90, 86)
 LIGHT = (255, 255, 255)
-SKY = (168, 205, 225)
-SEA = (46, 110, 150)
-DARK = (38, 38, 44)
+NIGHT = (16, 22, 38)
+GROUND = (26, 26, 30)
+SILHOUETTE = (20, 20, 28)
+DRONE_BODY = (44, 46, 58)
+ROTOR = (105, 115, 130)
+DISH = (140, 150, 165)
+BEAM = (190, 180, 130)
+ORANGE = (232, 119, 34)
+BLAST_YELLOW = (245, 197, 66)
+CAPTION = (60, 58, 52)
 
 # ---------------------------------------------------------------- 5x7 font
 FONT = {
@@ -172,172 +179,117 @@ def draw_centered(x, y, w, s, scale, color):
     draw_text(x + max(0, (w - tw) // 2), y, s, scale, color)
 
 
-def wrap(text, max_chars):
-    words = text.split()
-    lines, cur = [], ""
-    for word in words:
-        trial = (cur + " " + word).strip()
-        if len(trial) <= max_chars:
-            cur = trial
-        else:
-            if cur:
-                lines.append(cur)
-            cur = word
-    if cur:
-        lines.append(cur)
-    return lines
+# ---------------------------------------------------------------- hero art
+def draw_drone(cx, cy, body_w, rotor_r, arm_dx, arm_dy):
+    for rx, ry in ((cx - arm_dx, cy - arm_dy), (cx + arm_dx, cy - arm_dy),
+                   (cx - arm_dx, cy + arm_dy), (cx + arm_dx, cy + arm_dy)):
+        line(cx, cy, rx, ry, DRONE_BODY, 8)
+        filled_circle(rx, ry, rotor_r, ROTOR)
+        filled_circle(rx, ry, rotor_r // 3, DRONE_BODY)
+    bh = body_w // 5
+    fill_rect(cx - body_w // 2, cy - bh // 2, body_w, bh, DRONE_BODY)
+    rect_border(cx - body_w // 2, cy - bh // 2, body_w, bh, DISH, 2)
+    filled_circle(cx + body_w // 4, cy, bh // 4, RED)
 
 
-def draw_wrapped(x, y, text, scale, color, max_chars, lh):
-    cy = y
-    for ln in wrap(text, max_chars):
-        draw_text(x, cy, ln, scale, color)
-        cy += lh
-    return cy
+def draw_blast(cx, cy):
+    for dx, dy in ((-64, -30), (64, -30), (-78, 6), (78, 6), (-40, -58),
+                   (40, -58), (0, -72), (-52, 34), (52, 34)):
+        line(cx, cy, cx + dx, cy + dy, ORANGE, 6)
+    filled_circle(cx, cy, 54, RED)
+    filled_circle(cx, cy, 40, ORANGE)
+    filled_circle(cx, cy, 26, BLAST_YELLOW)
+    filled_circle(cx, cy, 13, LIGHT)
 
 
-def panel(x, y, w, h, kicker, accent):
+def draw_hero(x, y, w, h):
+    fill_rect(x, y, w, h, NIGHT)
+    for i in range(70):
+        sx = x + (i * 173 + i * i * 7) % w
+        sy = y + (i * 97 + i * 31) % (h - 130)
+        fill_rect(sx, sy, 3, 3, (150, 160, 180))
+    filled_circle(x + 86, y + 40, 24, GOLD)
+    filled_circle(x + 96, y + 32, 20, NIGHT)
+    # skyline silhouettes along the ground line
+    gy = y + h - 50
+    for bx, bw, bh in ((30, 70, 60), (120, 54, 88), (196, 80, 44),
+                       (520, 64, 70), (604, 48, 52), (880, 72, 64)):
+        fill_rect(x + bx, gy - bh, bw, bh, SILHOUETTE)
+        for wy in range(gy - bh + 10, gy - 12, 18):
+            fill_rect(x + bx + 12, wy, 7, 9, GOLD)
+            fill_rect(x + bx + bw - 20, wy, 7, 9, GOLD)
+    # searchlight beams sweeping up to the drones
+    line(x + 96, gy, x + 300, y + 120, BEAM, 5)
+    line(x + 560, gy, x + 380, y + 130, BEAM, 5)
+    # radar tower, centre-right
+    fill_rect(x + 616, gy - 44, 92, 44, DRONE_BODY)
+    line(x + 662, gy - 44, x + 662, gy - 104, DISH, 6)
+    filled_circle(x + 662, gy - 116, 22, DISH)
+    filled_circle(x + 666, gy - 120, 12, (90, 100, 115))
+    # the blast, on the ground at the right
+    draw_blast(x + 826, gy - 40)
+    fill_rect(x, gy, w, 50, GROUND)
+    draw_blast(x + 826, gy - 40)
+    # drones: one large, one small behind it
+    draw_drone(x + 730, y + 58, 96, 14, 62, 30)
+    draw_drone(x + 306, y + 116, 220, 30, 150, 70)
+
+
+# ---------------------------------------------------------------- panels
+def story_panel(x, y, w, h, kicker, accent, head1, head2, cap1, cap2=None):
     fill_rect(x, y, w, h, LIGHT)
     rect_border(x, y, w, h, INK, 2)
-    fill_rect(x, y, w, 34, accent)
-    draw_text(x + 12, y + 8, kicker, 2, LIGHT)
+    fill_rect(x, y, w, 36, accent)
+    draw_text(x + 14, y + 8, kicker, 3, LIGHT)
+    draw_text(x + 16, y + 52, head1, 4, INK)
+    draw_text(x + 16, y + 88, head2, 4, INK)
+    draw_text(x + 16, y + 128, cap1, 3, CAPTION)
+    if cap2:
+        draw_text(x + 16, y + 152, cap2, 3, CAPTION)
 
 
-def headline(x, y, text, scale, color, max_chars, lh):
-    return draw_wrapped(x, y, text, scale, color, max_chars, lh)
-
-
-# ---------------------------------------------------------------- pictures
-def draw_drone(x, y, w, h):
-    fill_rect(x, y, w, h, SKY)
-    filled_circle(x + 40, y + 26, 14, GOLD)
-    fill_rect(x, y + h - 26, w, 26, (120, 150, 110))
-    cx, cy = x + w // 2, y + h // 2 - 6
-    fill_rect(cx - 58, cy - 12, 116, 26, DARK)
-    filled_circle(cx - 58, cy - 22, 10, INK)
-    filled_circle(cx + 58, cy - 22, 10, INK)
-    filled_circle(cx - 58, cy + 22, 10, INK)
-    filled_circle(cx + 58, cy + 22, 10, INK)
-    line(cx - 58, cy - 22, cx - 58, cy - 12, INK, 3)
-    line(cx + 58, cy - 22, cx + 58, cy - 12, INK, 3)
-    line(cx - 58, cy + 12, cx - 58, cy + 22, INK, 3)
-    line(cx + 58, cy + 12, cx + 58, cy + 22, INK, 3)
-    line(cx - 78, cy - 24, cx - 38, cy - 24, INK, 3)
-    line(cx + 38, cy - 24, cx + 78, cy - 24, INK, 3)
-    line(cx - 78, cy + 24, cx - 38, cy + 24, INK, 3)
-    line(cx + 38, cy + 24, cx + 78, cy + 24, INK, 3)
-    filled_circle(cx, cy, 8, RED)
-
-
-def draw_storm(x, y, w, h):
-    fill_rect(x, y, w, h, NAVY)
-    filled_circle(x + 26, y + 34, 17, (210, 220, 235))
-    filled_circle(x + 46, y + 28, 20, (210, 220, 235))
-    filled_circle(x + 64, y + 36, 16, (210, 220, 235))
-    fill_rect(x + 12, y + 42, 66, 14, (210, 220, 235))
-    for rx in (22, 38, 54, 70):
-        line(rx + x, y + 66, rx + x - 6, y + 86, (140, 190, 240), 3)
-    line(x + 58, y + 62, x + 46, y + 88, GOLD, 4)
-    line(x + 46, y + 88, x + 58, y + 88, GOLD, 4)
-    line(x + 58, y + 88, x + 44, y + 114, GOLD, 4)
-
-
-def draw_chess(x, y, w, h):
-    fill_rect(x, y, w, h, (232, 214, 170))
-    s = 11
-    for r in range(8):
-        for c in range(8):
-            if (r + c) % 2 == 0:
-                fill_rect(x + c * s, y + r * s, s, s, (120, 84, 52))
-    kx, ky = x + 3 * s + 2, y + 1 * s + 1
-    fill_rect(kx, ky, 7, 9, INK)
-    fill_rect(kx - 2, ky + 9, 11, 3, INK)
-    qx, qy = x + 5 * s + 2, y + 5 * s + 1
-    filled_circle(qx + 3, qy + 4, 5, LIGHT)
-    rect_border(qx - 1, qy - 1, 10, 12, INK, 2)
-
-
-def draw_bars(x, y, w, h):
-    fill_rect(x, y, w, h, LIGHT)
-    heights = (52, 44, 34, 24, 14)
-    bw = max(8, (w - 12) // 5 - 4)
-    for i, bh in enumerate(heights):
-        bx = x + 6 + i * ((w - 12) // 5)
-        fill_rect(bx, y + h - 14 - bh, bw, bh, TEAL if i < 4 else RED)
-    line(x + 4, y + h - 14, x + w - 4, y + h - 14, INK, 2)
-
-
-def draw_tanker(x, y, w, h):
-    fill_rect(x, y, w, h, SKY)
-    fill_rect(x, y + h - 34, w, 34, SEA)
-    for wx in range(0, w, 22):
-        line(x + wx, y + h - 26, x + wx + 12, y + h - 18, LIGHT, 2)
-    hw = w - 16
-    fill_rect(x + 8, y + h - 78, hw, 34, DARK)
-    fill_rect(x + 8 + hw - 34, y + h - 100, 28, 24, DARK)
-    fill_rect(x + 8, y + h - 44, hw, 8, RED)
+def ticker(x, y, w, accent, line1, line2):
+    fill_rect(x, y, w, 72, LIGHT)
+    rect_border(x, y, w, 72, INK, 2)
+    fill_rect(x, y, 14, 72, accent)
+    draw_text(x + 28, y + 8, line1, 3, INK)
+    draw_text(x + 28, y + 40, line2, 3, INK)
 
 
 # ---------------------------------------------------------------- page
 def build():
     fill_rect(0, 0, W, H, PAPER)
     # masthead
-    fill_rect(0, 0, W, 118, NAVY)
-    draw_centered(0, 14, W, "THE WORLD TODAY", 6, LIGHT)
-    draw_centered(0, 76, W, "FRIDAY 27 NOVEMBER 2026  -  ONE DAY, SIX STORIES",
-                  2, GOLD)
-    fill_rect(0, 118, W, 6, RED)
-
-    # lead story: Kuwait
-    panel(24, 140, 976, 268, "LEAD  -  MIDDLE EAST", RED)
-    draw_drone(640, 190, 336, 196)
-    y = headline(44, 196, "DRONES HIT KUWAIT:", 4, INK, 20, 36)
-    y = headline(44, y + 2, "TWO ITALIANS KILLED", 4, INK, 20, 36)
-    draw_wrapped(44, y + 14, "Two Italian technicians were killed in a drone "
-                 "strike on an air-defence site. Kuwait and Italy blamed "
-                 "Iran. Tehran denied any role.", 2, INK, 44, 22)
-
-    # row 2: Gaza + storm
-    panel(24, 424, 480, 252, "GAZA", NAVY)
-    draw_text(44, 474, "10 KILLED AS HAMAS", 3, INK)
-    draw_text(44, 506, "WEIGHS ITS REPLY", 3, INK)
-    draw_wrapped(44, 552, "Israel killed 10 people in Gaza, Reuters "
-                 "reported, as Hamas weighed its response and fears "
-                 "for the ceasefire grew.", 2, INK, 34, 22)
-    panel(520, 424, 480, 252, "UNITED STATES", TEAL)
-    draw_storm(896, 474, 88, 150)
-    draw_text(540, 474, "STORM CUTS POWER", 3, INK)
-    draw_text(540, 506, "TO 500,000+", 3, INK)
-    draw_wrapped(540, 552, "A Thanksgiving storm battered the US East "
-                 "Coast. New York's 100th Macy's parade moves to "
-                 "Saturday, a first.", 2, INK, 26, 22)
-
-    # row 3: chess + UK + tanker
-    panel(24, 692, 312, 196, "SPORT  -  CHESS", GOLD)
-    draw_chess(236, 742, 88, 88)
-    draw_text(44, 738, "GUKESH AND", 3, INK)
-    draw_text(44, 770, "SINDAROV", 3, INK)
-    draw_text(44, 802, "DRAW AGAIN", 3, INK)
-    draw_wrapped(44, 830, "Game 3 ended in a marathon draw.", 2, INK, 15, 20)
-    panel(352, 692, 312, 196, "BRITAIN", NAVY)
-    draw_bars(606, 760, 56, 70)
-    draw_text(372, 738, "UK MIGRATION", 3, INK)
-    draw_text(372, 770, "FALLS TO 1997", 3, INK)
-    draw_text(372, 802, "LOW", 3, INK)
-    draw_wrapped(372, 830, "Lowest since 1997.", 2, INK, 15, 20)
-    panel(680, 692, 320, 196, "MEDITERRANEAN", TEAL)
-    draw_tanker(892, 790, 92, 60)
-    draw_text(700, 738, "TANKER SINKS", 3, INK)
-    draw_text(700, 770, "OFF IBIZA:", 3, INK)
-    draw_text(700, 802, "ONE DEAD", 3, INK)
-    draw_wrapped(700, 830, "Tanker capsized off Ibiza.", 2, INK, 15, 20)
-
-    # bottom strip
-    fill_rect(24, 904, 976, 58, INK)
-    draw_text(44, 924, "ALSO TODAY: DEPARDIEU TO STAND TRIAL  -  BLACK "
-              "FRIDAY SALES BEGIN", 2, LIGHT)
-    fill_rect(24, 962, 976, 38, RED)
-    draw_centered(24, 972, 976, "FRIDAY 27 NOVEMBER 2026", 3, LIGHT)
+    fill_rect(0, 0, W, 86, NAVY)
+    draw_centered(0, 24, W, "THE WORLD TODAY", 5, LIGHT)
+    fill_rect(0, 86, W, 6, GOLD)
+    # date banner: the day, unmissable
+    fill_rect(0, 92, W, 66, RED)
+    draw_centered(0, 108, W, "FRIDAY 27 NOVEMBER 2026", 5, LIGHT)
+    # hero scene: drones over Kuwait at night
+    draw_hero(24, 174, 976, 300)
+    rect_border(24, 174, 976, 300, INK, 3)
+    # hero headline
+    draw_text(24, 492, "LEAD STORY - KUWAIT", 3, RED)
+    draw_text(24, 524, "DRONES HIT KUWAIT", 7, INK)
+    draw_text(24, 586, "TWO ITALIANS KILLED", 5, RED)
+    draw_text(24, 632, "ITALY + KUWAIT BLAME IRAN - TEHRAN DENIES ANY ROLE",
+              3, CAPTION)
+    fill_rect(24, 664, 976, 4, INK)
+    # two mid stories
+    story_panel(24, 682, 476, 180, "GAZA", NAVY,
+                "10 KILLED IN", "ISRAELI STRIKE", "HAMAS WEIGHS ITS REPLY",
+                "CEASEFIRE FEARS GROW")
+    story_panel(524, 682, 476, 180, "UNITED STATES", TEAL,
+                "STORM CUTS POWER", "TO 500,000 HOMES",
+                "MACY'S PARADE MOVED TO", "SATURDAY - A FIRST")
+    # ticker row: three more stories
+    ticker(24, 878, 312, GOLD, "CHESS DRAW", "GUKESH-SINDAROV")
+    ticker(356, 878, 312, NAVY, "MIGRATION FALLS", "TO 1997 LOW")
+    ticker(688, 878, 312, TEAL, "TANKER SINKS", "IBIZA: ONE DEAD")
+    # footer
+    fill_rect(0, 966, W, 58, INK)
+    draw_centered(0, 984, W, "FRIDAY 27 NOVEMBER 2026", 3, LIGHT)
 
 
 # ---------------------------------------------------------------- PNG
